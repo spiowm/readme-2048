@@ -113,6 +113,42 @@ def test_failed_write_keeps_previous_state(client, app_module, monkeypatch):
     assert app_module.state["board"] == before and app_module.state["moves"] == 0
 
 
+# Журнал спроб
+
+
+def attempts(app_module, columns="result"):
+    return app_module.db.execute(f"SELECT {columns} FROM attempts ORDER BY id").fetchall()
+
+
+def test_every_attempt_is_logged_with_a_reason(client, app_module, monkeypatch):
+    move(client, "left")
+    move(client, "right", {**HUMAN, "Referer": "https://github.com/"})
+    monkeypatch.setattr(app_module, "MIN_INTERVAL", 60)
+    move(client, "down")
+    move(client, "right", {"User-Agent": "curl/8"})
+    move(client, "right", {**HUMAN, "Sec-Fetch-Mode": "no-cors"})
+    move(client, "right", {**HUMAN, "Sec-Purpose": "prefetch"})
+    client.head("/move/right", headers=HUMAN)
+    move(client, "diagonal")
+    reasons = "impossible move too_fast bot not_navigation prefetch head bad_direction".split()
+    assert [result for (result,) in attempts(app_module)] == reasons
+    logged = attempts(app_module, "direction, move, user_agent, fetch_mode, referer")[1]
+    assert logged == ("right", 1, "Mozilla/5.0", "navigate", "https://github.com/")
+
+
+def test_old_attempts_are_dropped(client, app_module, monkeypatch):
+    monkeypatch.setattr(app_module, "ATTEMPTS_KEPT", 2)
+    for direction in ("a", "b", "c"):
+        move(client, direction)
+    assert attempts(app_module, "direction") == [("b",), ("c",)]
+
+
+def test_failed_log_does_not_break_a_move(client, app_module):
+    app_module.db.execute("DROP TABLE attempts")
+    assert move(client, "right").status_code == 303
+    assert app_module.state["moves"] == 1
+
+
 # Гравці, кеш, статистика
 
 

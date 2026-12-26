@@ -33,6 +33,7 @@ sequenceDiagram
 - **One board for everyone.** Images in a README go through camo without cookies, so there is no way to tell players apart on the image side.
 - **Moves that change nothing.** If the board can't move that way, the server answers `204 No Content` and the browser stays on the page. The exception is a click on an outdated board: if someone else has moved since your last click, you get the redirect, so the page reloads with the current position.
 - **Abuse.** Each player can move at most once every 0.3 s. Prefetches (`Sec-Fetch-Mode` other than `navigate`), link previews and known bots don't move, and `robots.txt` disallows everything. Players are counted by a salted hash of the IP address, and `CF-Connecting-IP` is trusted only when the request really comes from a Cloudflare address. Raw IPs are never stored.
+- **Log.** Every move request is written to the `attempts` table, including the rejected ones: time, hashed player, direction, result (`move`, `impossible`, `too_fast`, `bot`…), user agent, `Sec-Fetch-Mode` and referrer. Only the last 100,000 are kept.
 - **State.** A move is computed on a copy and replaces the live board only after the state and the move are committed to SQLite in one transaction. Board views are counted in memory and written once a minute, so serving the image never waits on the database.
 - **Rules.** The move logic matches [2048-solver](https://github.com/spiowm/2048-solver) on 50,000 random boards. A tile is 2 with probability 0.9 and 4 otherwise.
 

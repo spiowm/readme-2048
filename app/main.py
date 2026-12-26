@@ -25,6 +25,7 @@ MIN_INTERVAL = float(os.environ.get("MIN_MOVE_INTERVAL", "0.3"))
 # Скільки секунд після чужого ходу неможливий хід вважається кліком по застарілій дошці
 STALE_WINDOW = 120
 VIEW_FLUSH_SECONDS = 60
+ATTEMPTS_KEPT = 100_000  # старіші спроби видаляються, щоб потік запитів не забив диск
 
 BOT_UA = re.compile(
     r"bot|crawl|spider|slurp|preview|facebookexternalhit|telegram|discord|whatsapp|curl|wget|python",
@@ -60,6 +61,11 @@ db.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)")
 db.execute("CREATE TABLE IF NOT EXISTS events (ts REAL, day TEXT, kind TEXT, player TEXT)")
 db.execute("CREATE INDEX IF NOT EXISTS events_day ON events(day, kind)")
 db.execute("CREATE TABLE IF NOT EXISTS daily_views (day TEXT PRIMARY KEY, views INTEGER NOT NULL)")
+# Кожен запит на хід, зокрема відхилений: result пояснює, чим він закінчився
+db.execute(
+    "CREATE TABLE IF NOT EXISTS attempts (id INTEGER PRIMARY KEY, ts REAL, player TEXT, direction TEXT, result TEXT, "
+    "game INTEGER, move INTEGER, user_agent TEXT, fetch_mode TEXT, referer TEXT)"
+)
 
 
 def _kv(key):
@@ -154,13 +160,33 @@ def _player_id(request):
     return hmac.new(SALT, _client_ip(request).encode(), hashlib.sha256).hexdigest()[:16]
 
 
-def _is_click(request):
-    """Відсіює префетч, прев'ю й ботів: хід робить лише навігація людини по посиланню."""
-    if request.method != "GET" or BOT_UA.search(request.headers.get("user-agent", "")):
-        return False
-    mode = request.headers.get("sec-fetch-mode")
+def _refusal(request):
+    """Причина не вважати запит кліком (HEAD, бот, префетч, прев'ю) або None, якщо це навігація людини."""
+    if request.method != "GET":
+        return "head"
+    if BOT_UA.search(request.headers.get("user-agent", "")):
+        return "bot"
     purpose = (request.headers.get("sec-purpose") or request.headers.get("purpose") or "").lower()
-    return (mode is None or mode == "navigate") and "prefetch" not in purpose
+    if "prefetch" in purpose:
+        return "prefetch"
+    if request.headers.get("sec-fetch-mode") not in (None, "navigate"):
+        return "not_navigation"
+    return None
+
+
+def _log_attempt(request, player, direction, result):
+    """Викликати під lock. Помилка запису не впливає на гру."""
+    headers = request.headers
+    details = [(headers.get(name) or "")[:300] for name in ("user-agent", "sec-fetch-mode", "referer")]
+    try:
+        cur = db.execute(
+            "INSERT INTO attempts (ts, player, direction, result, game, move, user_agent, fetch_mode, referer) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (time.time(), player, direction[:16], result, state["game"], state["moves"], *details),
+        )
+        db.execute("DELETE FROM attempts WHERE id <= ?", (cur.lastrowid - ATTEMPTS_KEPT,))
+    except sqlite3.Error:
+        pass
 
 
 def _prune(now):
@@ -187,14 +213,18 @@ def make_move(direction: str, request: Request):
     back = RedirectResponse(PROFILE_URL, status_code=303, headers=NO_CACHE)
     # 204: браузер лишається на сторінці без перезавантаження, коли дошка не змінилась
     stay = Response(status_code=204, headers=NO_CACHE)
-    if direction not in game.DIRECTIONS or not _is_click(request):
+    player = _player_id(request)
+    refusal = "bad_direction" if direction not in game.DIRECTIONS else _refusal(request)
+    if refusal:
+        with lock:
+            _log_attempt(request, player, direction, refusal)
         return stay
 
-    player = _player_id(request)
     with lock:
         now = time.monotonic()
         prev = last_move.get(player)
         if prev is not None and now - prev < MIN_INTERVAL:
+            _log_attempt(request, player, direction, "too_fast")
             return stay
         last_move[player] = now
         _prune(now)
@@ -208,7 +238,9 @@ def make_move(direction: str, request: Request):
             # він, найімовірніше, бачить стару картинку: оновити сторінку замість тиші.
             seen = prev if prev is not None else now - STALE_WINDOW
             if last_change["at"] > seen and last_change["by"] != player:
+                _log_attempt(request, player, direction, "stale_board")
                 return back
+            _log_attempt(request, player, direction, "impossible")
             return stay
 
         is_new = changed and player not in players
@@ -241,6 +273,7 @@ def make_move(direction: str, request: Request):
         if is_new:
             players.add(player)
         last_change.update(at=now, by=player)
+        _log_attempt(request, player, direction, "new_game" if reset else "move")
     return back
 
 
