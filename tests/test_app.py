@@ -82,6 +82,7 @@ def test_bots_prefetch_and_head_do_not_move(client, app_module):
 
 
 def test_stale_view_gets_a_refresh(client, app_module, monkeypatch):
+    monkeypatch.setattr(app_module.game, "spawn", lambda board: None)  # випадкова плитка могла відкрити всі ходи
     as_player(app_module, monkeypatch, "alice")
     assert move(client, "right").status_code == 303  # alice рухає дошку
     board = app_module.state["board"]
