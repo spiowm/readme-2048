@@ -89,6 +89,22 @@ def test_bots_prefetch_and_head_do_not_move(client, app_module):
     assert app_module.state["moves"] == 0
 
 
+@pytest.mark.parametrize(
+    "agent, status",
+    [
+        ("Mozilla/5.0 (Linux; Android 15; wv) Chrome/143.0.0.0 Mobile Safari/537.36 Telegram-Android/12.2.0", 303),
+        ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) discord/1.0.9200 Chrome/134.0.0.0 Safari/537.36", 303),
+        ("Mozilla/5.0 (Linux; Android 13; CUBOT KINGKONG) Chrome/143.0.0.0 Mobile Safari/537.36", 303),
+        ("TelegramBot (like TwitterBot)", 204),
+        ("Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)", 204),
+        ("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", 204),
+        ("WhatsApp/2.23.20.0", 204),
+    ],
+)
+def test_in_app_browsers_move_but_link_previews_do_not(client, agent, status):
+    assert move(client, "right", {**HUMAN, "User-Agent": agent}).status_code == status
+
+
 def test_stale_view_gets_a_refresh(client, app_module, monkeypatch):
     monkeypatch.setattr(app_module.game, "spawn", lambda board: None)  # випадкова плитка могла відкрити всі ходи
     as_player(app_module, monkeypatch, "alice")

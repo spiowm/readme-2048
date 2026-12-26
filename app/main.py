@@ -27,8 +27,10 @@ STALE_WINDOW = 120
 VIEW_FLUSH_SECONDS = 60
 ATTEMPTS_KEPT = 100_000  # старіші спроби видаляються, щоб потік запитів не забив диск
 
+# Прев'ю Telegram і Discord ловить «bot» (TelegramBot, Discordbot): самі назви є і у вбудованих браузерах.
+# CUBOT: марка телефонів.
 BOT_UA = re.compile(
-    r"bot|crawl|spider|slurp|preview|facebookexternalhit|telegram|discord|whatsapp|curl|wget|python",
+    r"(?<!cu)bot|crawl|spider|slurp|preview|facebookexternalhit|whatsapp|curl|wget|python",
     re.IGNORECASE,
 )
 NO_CACHE = {
