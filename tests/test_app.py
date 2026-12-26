@@ -1,6 +1,8 @@
 import importlib
 import ipaddress
 import random
+import time
+import types
 
 import pytest
 from fastapi.testclient import TestClient
@@ -70,6 +72,12 @@ def test_valid_move_redirects_and_counts(client, app_module):
 def test_impossible_move_keeps_page(client, app_module):
     assert move(client, "left").status_code == 204
     assert app_module.state["moves"] == 0
+
+
+def test_impossible_move_right_after_boot_keeps_page(client, app_module, monkeypatch):
+    clock = types.SimpleNamespace(monotonic=lambda: 5.0, time=time.time)  # машина ввімкнена 5 с тому
+    monkeypatch.setattr(app_module, "time", clock)
+    assert move(client, "left").status_code == 204
 
 
 def test_bots_prefetch_and_head_do_not_move(client, app_module):
